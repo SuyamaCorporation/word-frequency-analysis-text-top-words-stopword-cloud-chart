@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>単語頻度分析 ワードクラウドチャート</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .bar-track { background: #e5e7eb; border-radius: 999px; overflow: hidden; height: 20px; }
+    .bar-fill  { height: 100%; border-radius: 999px; transition: width 0.6s cubic-bezier(0.4,0,0.2,1); display: flex; align-items: center; padding-left: 6px; }
+    .cloud-word { display: inline-block; cursor: default; transition: transform 0.15s, opacity 0.15s; line-height: 1.4; }
+    .cloud-word:hover { transform: scale(1.18) rotate(-2deg); }
+    .tab-active { background-color: #0d9488; color: white; }
+    .tab-inactive { background-color: #f3f4f6; color: #374151; }
+    .tab-inactive:hover { background-color: #e5e7eb; }
+    .rank-num { font-variant-numeric: tabular-nums; }
+    .stopword-pill { display: inline-flex; align-items: center; gap: 4px; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 999px; padding: 1px 8px 1px 10px; font-size: 0.75rem; color: #0f766e; }
+  </style>
+</head>
+<body class="bg-gray-50 min-h-screen font-sans text-gray-800">
+
+  <header class="bg-teal-700 text-white py-4 px-6 shadow-lg">
+    <div class="max-w-screen-lg mx-auto flex items-start justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-bold tracking-wide">単語頻度分析 ワードクラウドチャート</h1>
+        <p class="text-teal-200 text-sm mt-0.5">テキストを貼り付けて単語の出現頻度をランキング・ビジュアル表示</p>
+      </div>
+      <div class="text-teal-300 text-xs pt-1 text-right leading-relaxed">
+        <div>Ctrl+Enter で解析</div>
+        <div>localStorage 自動保存</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-screen-lg mx-auto px-4 py-6 space-y-5">
+
+    <!-- Input card -->
+    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-5">
+      <label for="textInput" class="block text-sm font-semibold text-gray-700 mb-2">
+        分析テキスト
+      </label>
+      <textarea id="textInput" rows="8"
+        class="w-full border border-gray-300 rounded-xl px-4 py-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-teal-400 resize-y bg-gray-50"
+        placeholder="分析したいテキストをここに貼り付けてください（日本語・英語 両対応）..."
+        aria-label="分析するテキスト入力欄"></textarea>
+
+      <!-- Options grid -->
+      <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+        <div class="flex flex-col gap-2">
+          <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">フィルタ設定</span>
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" id="stopwordEn" checked
+              class="accent-teal-600 w-4 h-4" aria-label="英語ストップワードを除外する" />
+            <span class="text-sm text-gray-700">英語ストップワード除外（the / a / is…）</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" id="stopwordJa" checked
+              class="accent-teal-600 w-4 h-4" aria-label="日本語助詞・助動詞を除外する" />
+            <span class="text-sm text-gray-700">日本語助詞・助動詞除外（の / は / が…）</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" id="filterNum" checked
+              class="accent-teal-600 w-4 h-4" aria-label="数字のみのトークンを除外する" />
+            <span class="text-sm text-gray-700">数字のみ除外</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" id="caseFold" checked
+              class="accent-teal-600 w-4 h-4" aria-label="大文字小文字を統一する" />
+            <span class="text-sm text-gray-700">大文字小文字統一</span>
+          </label>
+        </div>
+
+        <div class="flex flex-col gap-3">
+          <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">表示設定</span>
+          <div class="flex items-center gap-3">
+            <label for="topN" class="text-sm text-gray-600 whitespace-nowrap">上位表示件数</label>
+            <input id="topN" type="number" min="5" max="100" value="30"
+              class="w-20 border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-teal-400"
+              aria-label="表示する上位ワード件数" />
+            <span class="text-sm text-gray-400">件</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <label for="minLen" class="text-sm text-gray-600 whitespace-nowrap">最小文字数</label>
+            <input id="minLen" type="number" min="1" max="10" value="2"
+              class="w-20 border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-teal-400"
+              aria-label="単語の最小文字数" />
+            <span class="text-sm text-gray-400">文字以上</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Custom stopwords -->
+      <div class="mt-3">
+        <label for="customStop" class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">
+          カスタムストップワード（カンマ区切り）
+        </label>
+        <input id="customStop" type="text"
+          class="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400 bg-gray-50"
+          placeholder="例: hello, world, foo"
+          aria-label="除外するカスタムストップワード（カンマ区切り）" />
+      </div>
+
+      <!-- Action buttons -->
+      <div class="flex flex-wrap gap-2 mt-4">
+        <button id="analyzeBtn"
+          class="bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white text-sm font-bold px-6 py-2 rounded-xl shadow transition-colors"
+          aria-label="テキストを解析する（Ctrl+Enter）">
+          解析する
+        </button>
+        <button id="sampleBtn"
+          class="bg-teal-50 hover:bg-teal-100 text-teal-700 text-sm font-semibold px-4 py-2 rounded-xl transition-colors border border-teal-200"
+          aria-label="英語サンプルテキストを読み込む">
+          英語サンプル
+        </button>
+        <button id="sampleJaBtn"
+          class="bg-teal-50 hover:bg-teal-100 text-teal-700 text-sm font-semibold px-4 py-2 rounded-xl transition-colors border border-teal-200"
+          aria-label="日本語サンプルテキストを読み込む">
+          日本語サンプル
+        </button>
+        <button id="clearBtn"
+          class="bg-gray-100 hover:bg-gray-200 text-gray-600 text-sm font-semibold px-4 py-2 rounded-xl transition-colors"
+          aria-label="入力と結果をクリアする">
+          クリア
+        </button>
+      </div>
+    </div>
+
+    <!-- Summary stats -->
+    <div id="statsRow" class="hidden grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 text-center">
+        <div id="statTotal" class="text-3xl font-bold text-teal-600 tabular-nums">0</div>
+        <div class="text-xs text-gray-400 font-medium mt-1 uppercase tracking-wide">総単語数</div>
+      </div>
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 text-center">
+        <div id="statUnique" class="text-3xl font-bold text-indigo-600 tabular-nums">0</div>
+        <div class="text-xs text-gray-400 font-medium mt-1 uppercase tracking-wide">ユニーク語</div>
+      </div>
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 text-center">
+        <div id="statChars" class="text-3xl font-bold text-orange-500 tabular-nums">0</div>
+        <div class="text-xs text-gray-400 font-medium mt-1 uppercase tracking-wide">文字数</div>
+      </div>
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 text-center">
+        <div id="statSentences" class="text-3xl font-bold text-pink-500 tabular-nums">0</div>
+        <div class="text-xs text-gray-400 font-medium mt-1 uppercase tracking-wide">文数（概算）</div>
+      </div>
+    </div>
+
+    <!-- Results area -->
+    <div id="resultArea" class="hidden">
+      <!-- Tab switcher -->
+      <div class="flex gap-1.5 mb-4" role="tablist" aria-label="表示モード切替">
+        <button class="tab-btn tab-active text-sm font-semibold px-5 py-2 rounded-xl transition-colors" data-tab="chart"
+          role="tab" aria-selected="true" aria-controls="tabChart" aria-label="棒グラフで表示">
+          棒グラフ
+        </button>
+        <button class="tab-btn tab-inactive text-sm font-semibold px-5 py-2 rounded-xl transition-colors" data-tab="cloud"
+          role="tab" aria-selected="false" aria-controls="tabCloud" aria-label="ワードクラウドで表示">
+          ワードクラウド
+        </button>
+        <button class="tab-btn tab-inactive text-sm font-semibold px-5 py-2 rounded-xl transition-colors" data-tab="table"
+          role="tab" aria-selected="false" aria-controls="tabTable" aria-label="テーブルで表示">
+          テーブル
+        </button>
+      </div>
+
+      <!-- Bar chart tab -->
+      <div id="tabChart" class="tab-panel bg-white rounded-2xl border border-gray-200 shadow-sm p-5"
+           role="tabpanel" aria-label="単語頻度棒グラフ">
+        <div class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">頻度ランキング</div>
+        <div id="barChart" class="flex flex-col gap-1.5" role="list" aria-label="単語頻度バー一覧"></div>
+      </div>
+
+      <!-- Word cloud tab -->
+      <div id="tabCloud" class="tab-panel hidden bg-white rounded-2xl border border-gray-200 shadow-sm p-6"
+           role="tabpanel" aria-label="ワードクラウド">
+        <div class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-4">ワードクラウド</div>
+        <div id="wordCloud"
+          class="flex flex-wrap gap-2 items-baseline justify-center min-h-40 leading-loose p-2"
+          role="img" aria-label="単語頻度のワードクラウド表示"></div>
+      </div>
+
+      <!-- Table tab -->
+      <div id="tabTable" class="tab-panel hidden bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden"
+           role="tabpanel" aria-label="単語頻度テーブル">
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm" aria-label="単語頻度詳細テーブル">
+            <thead class="bg-gray-50 border-b border-gray-200">
+              <tr>
+                <th class="px-5 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wide" scope="col">順位</th>
+                <th class="px-5 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wide" scope="col">単語</th>
+                <th class="px-5 py-3 text-right text-xs font-semibold text-gray-400 uppercase tracking-wide" scope="col">出現回数</th>
+                <th class="px-5 py-3 text-right text-xs font-semibold text-gray-400 uppercase tracking-wide" scope="col">割合</th>
+                <th class="px-5 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wide" scope="col">ミニバー</th>
+              </tr>
+            </thead>
+            <tbody id="tableBody" class="divide-y divide-gray-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Empty state -->
+    <div id="placeholder" class="flex flex-col items-center justify-center py-20 text-gray-400">
+      <svg class="w-16 h-16 mb-4 text-gray-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+          d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+      </svg>
+      <p class="text-sm font-semibold text-gray-400">テキストを入力して「解析する」をクリック</p>
+      <p class="text-xs mt-1 text-gray-300">Ctrl+Enter でも解析できます</p>
+    </div>
+  </main>
+
+  <script>
+    'use strict';
+
+    // ── Stop word lists ───────────────────────────────────────────────────
+    const STOP_EN = new Set([
+      'the','a','an','is','are','was','were','be','been','being',
+      'have','has','had','do','does','did','will','would','shall','should',
+      'may','might','must','can','could','to','of','in','on','at','for',
+      'with','by','from','and','but','or','not','this','that','it','its',
+      'i','you','he','she','we','they','my','your','his','her','our','their',
+      'me','him','us','them','what','which','who','how','when','where','why',
+      'if','as','so','than','then','there','here','just','no','up','about',
+      'into','out','more','also','other','all','some','any','each','few',
+      'such','same','new','old','after','before','between','very','too',
+      'over','under','through','both','during','without','within','along',
+      'following','across','behind','beyond','plus','except','up','out'
+    ]);
+
+    const STOP_JA = new Set([
+      'の','は','が','を','に','で','と','も','な','や','か','て','し','た',
+      'だ','ね','よ','から','まで','より','でも','けど','ので','のに','ながら',
+      'ば','れ','られ','せ','させ','ます','です','でした','ました','ている',
+      'という','これ','それ','あれ','この','その','あの','ここ','そこ','あそこ',
+      'ある','いる','する','なる','いう','ない','よう','ため','こと','もの',
+      'ところ','わたし','ぼく','おれ','あなた','かれ','かのじょ','われ','みな',
+      'ひと','きみ','じぶん','もう','まだ','また','ただ','ほぼ','では','への',
+      'として','によって','において','における','について','に対して','に対する'
+    ]);
+
+    // ── Tokenize text ─────────────────────────────────────────────────────
+    function tokenize(text, opts) {
+      const { caseFold, stopEn, stopJa, filterNum, minLen, customStop } = opts;
+      const result = [];
+      const customStopSet = new Set(
+        customStop.split(',').map(w => w.trim().toLowerCase()).filter(w => w.length > 0)
+      );
+
+      // Normalize punctuation
+      const cleaned = text
+        .replace(/[.,!?;:'"()\[\]{}<>\-_=+|/\\@#$%^&*`~「」『』【】、。！？；：・…‥〜～＝＋−×÷\n\r\t]/g, ' ')
+        .replace(/\s+/g, ' ');
+
+      const rawTokens = cleaned.split(' ').filter(t => t.length > 0);
+
+      rawTokens.forEach(tok => {
+        // Try extracting CJK runs for bigrams
+        const cjkBlocks = tok.match(/[぀-鿿豈-﫿]+/g);
+        if (cjkBlocks) {
+          cjkBlocks.forEach(block => {
+            if (block.length >= 2) {
+              // bigrams
+              for (let i = 0; i <= block.length - 2; i++) {
+                const bg = block.slice(i, i + 2);
+                if (stopJa && STOP_JA.has(bg)) return;
+                if (customStopSet.has(bg)) return;
+                if (bg.length < minLen) return;
+                result.push(bg);
+              }
+            } else if (block.length === 1) {
+              if (stopJa && STOP_JA.has(block)) return;
+              if (block.length < minLen) return;
+              result.push(block);
+            }
+          });
+          return;
+        }
+        // Latin token
+        let w = caseFold ? tok.toLowerCase() : tok;
+        // Strip leading/trailing non-alphanumeric
+        w = w.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, '');
+        if (!w || w.length < minLen) return;
+        if (filterNum && /^\d+$/.test(w)) return;
+        const wl = w.toLowerCase();
+        if (stopEn && STOP_EN.has(wl)) return;
+        if (stopJa && STOP_JA.has(wl)) return;
+        if (customStopSet.has(wl)) return;
+        result.push(caseFold ? wl : w);
+      });
+
+      return result;
+    }
+
+    function computeFreq(tokens) {
+      const freq = new Map();
+      tokens.forEach(t => freq.set(t, (freq.get(t) || 0) + 1));
+      return [...freq.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    }
+
+    // ── Color palette ─────────────────────────────────────────────────────
+    const PALETTE = [
+      '#0d9488','#4f46e5','#db2777','#d97706','#16a34a',
+      '#7c3aed','#0891b2','#dc2626','#65a30d','#9333ea',
+      '#c2410c','#0369a1','#15803d','#7e22ce','#b45309'
+    ];
+
+    // ── Render: bar chart ─────────────────────────────────────────────────
+    function renderBarChart(data, total) {
+      const container = document.getElementById('barChart');
+      container.textContent = '';
+      if (data.length === 0) return;
+      const maxCount = data[0][1];
+
+      data.forEach(([word, count], idx) => {
+        const pct    = ((count / total) * 100).toFixed(1);
+        const barW   = Math.round((count / maxCount) * 100);
+        const color  = PALETTE[idx % PALETTE.length];
+
+        const row = document.createElement('div');
+        row.className = 'flex items-center gap-2';
+        row.setAttribute('role', 'listitem');
+        row.setAttribute('aria-label', word + ' ' + count + '回 ' + pct + '%');
+
+        const rank = document.createElement('span');
+        rank.className = 'rank-num text-xs text-gray-300 w-7 text-right flex-shrink-0 font-mono';
+        rank.setAttribute('aria-hidden', 'true');
+        rank.textContent = String(idx + 1);
+
+        const lbl = document.createElement('span');
+        lbl.className = 'text-sm font-semibold text-gray-700 w-28 flex-shrink-0 truncate';
+        lbl.textContent = word;
+        lbl.title = word;
+
+        const track = document.createElement('div');
+        track.className = 'bar-track flex-1';
+        const fill = document.createElement('div');
+        fill.className = 'bar-fill';
+        fill.style.backgroundColor = color;
+        fill.style.width = '0%';
+        const countLbl = document.createElement('span');
+        countLbl.className = 'text-white text-xs font-bold';
+        countLbl.setAttribute('aria-hidden', 'true');
+        countLbl.textContent = count >= 3 ? String(count) : '';
+        fill.appendChild(countLbl);
+        track.appendChild(fill);
+
+        const countSpan = document.createElement('span');
+        countSpan.className = 'text-xs font-mono text-gray-500 w-8 text-right flex-shrink-0';
+        countSpan.textContent = count;
+
+        const pctSpan = document.createElement('span');
+        pctSpan.className = 'text-xs font-mono text-gray-400 w-10 text-right flex-shrink-0';
+        pctSpan.textContent = pct + '%';
+
+        row.appendChild(rank); row.appendChild(lbl);
+        row.appendChild(track); row.appendChild(countSpan); row.appendChild(pctSpan);
+        container.appendChild(row);
+
+        requestAnimationFrame(() => { fill.style.width = barW + '%'; });
+      });
+    }
+
+    // ── Render: word cloud ────────────────────────────────────────────────
+    function renderWordCloud(data) {
+      const container = document.getElementById('wordCloud');
+      container.textContent = '';
+      if (data.length === 0) return;
+      const maxCount = data[0][1];
+
+      // Shuffle to distribute colors naturally
+      const shuffled = [...data].sort(() => Math.random() - 0.5);
+      shuffled.forEach(([word, count], idx) => {
+        const ratio = count / maxCount;
+        const size  = Math.round(13 + ratio * 36);
+        const color = PALETTE[idx % PALETTE.length];
+
+        const span = document.createElement('span');
+        span.className = 'cloud-word';
+        span.style.fontSize   = size + 'px';
+        span.style.color      = color;
+        span.style.fontWeight = size >= 32 ? '800' : size >= 24 ? '600' : '400';
+        span.style.opacity    = String(0.55 + ratio * 0.45);
+        span.setAttribute('aria-label', word + ' ' + count + '回');
+        span.setAttribute('title', word + '：' + count + '回');
+        span.textContent = word;
+        container.appendChild(span);
+      });
+    }
+
+    // ── Render: table ─────────────────────────────────────────────────────
+    function renderTable(data, total) {
+      const tbody = document.getElementById('tableBody');
+      tbody.textContent = '';
+      if (data.length === 0) return;
+      const maxCount = data[0][1];
+
+      data.forEach(([word, count], idx) => {
+        const pct   = ((count / total) * 100).toFixed(2);
+        const barW  = Math.round((count / maxCount) * 80);
+        const color = PALETTE[idx % PALETTE.length];
+
+        const tr = document.createElement('tr');
+        tr.className = idx % 2 === 0 ? 'bg-white' : 'bg-gray-50';
+
+        const tdRank = document.createElement('td');
+        tdRank.className = 'px-5 py-2 text-xs font-mono text-gray-300';
+        tdRank.textContent = String(idx + 1);
+
+        const tdWord = document.createElement('td');
+        tdWord.className = 'px-5 py-2 text-sm font-bold text-gray-800';
+        tdWord.textContent = word;
+
+        const tdCount = document.createElement('td');
+        tdCount.className = 'px-5 py-2 text-sm text-right font-mono font-bold';
+        tdCount.style.color = color;
+        tdCount.textContent = count.toLocaleString();
+
+        const tdPct = document.createElement('td');
+        tdPct.className = 'px-5 py-2 text-xs text-right font-mono text-gray-400';
+        tdPct.textContent = pct + '%';
+
+        const tdBar = document.createElement('td');
+        tdBar.className = 'px-5 py-2';
+        const miniBar = document.createElement('div');
+        miniBar.className = 'h-2 rounded-full';
+        miniBar.style.width = barW + 'px';
+        miniBar.style.backgroundColor = color;
+        miniBar.style.opacity = '0.6';
+        miniBar.setAttribute('aria-hidden', 'true');
+        tdBar.appendChild(miniBar);
+
+        tr.appendChild(tdRank); tr.appendChild(tdWord);
+        tr.appendChild(tdCount); tr.appendChild(tdPct); tr.appendChild(tdBar);
+        tbody.appendChild(tr);
+      });
+    }
+
+    // ── Tab switcher ──────────────────────────────────────────────────────
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => {
+          b.classList.remove('tab-active');
+          b.classList.add('tab-inactive');
+          b.setAttribute('aria-selected', 'false');
+        });
+        btn.classList.add('tab-active');
+        btn.classList.remove('tab-inactive');
+        btn.setAttribute('aria-selected', 'true');
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+        const tabId = 'tab' + btn.dataset.tab.charAt(0).toUpperCase() + btn.dataset.tab.slice(1);
+        document.getElementById(tabId).classList.remove('hidden');
+      });
+    });
+
+    // ── Main analyze ──────────────────────────────────────────────────────
+    function analyze() {
+      const text = document.getElementById('textInput').value;
+      if (!text.trim()) {
+        alert('テキストを入力してください。');
+        return;
+      }
+
+      const opts = {
+        caseFold:   document.getElementById('caseFold').checked,
+        stopEn:     document.getElementById('stopwordEn').checked,
+        stopJa:     document.getElementById('stopwordJa').checked,
+        filterNum:  document.getElementById('filterNum').checked,
+        minLen:     Math.max(1, Number(document.getElementById('minLen').value) || 2),
+        customStop: document.getElementById('customStop').value
+      };
+      const topN = Math.min(100, Math.max(5, Number(document.getElementById('topN').value) || 30));
+
+      const tokens  = tokenize(text, opts);
+      const allFreq = computeFreq(tokens);
+      const topData = allFreq.slice(0, topN);
+      const total   = tokens.length;
+
+      // Stats
+      document.getElementById('statTotal').textContent     = total.toLocaleString();
+      document.getElementById('statUnique').textContent    = allFreq.length.toLocaleString();
+      document.getElementById('statChars').textContent     = text.replace(/\s/g, '').length.toLocaleString();
+      const sentCount = (text.match(/[.!?。！？]/g) || []).length;
+      document.getElementById('statSentences').textContent = sentCount.toLocaleString();
+
+      document.getElementById('statsRow').classList.remove('hidden');
+      document.getElementById('resultArea').classList.remove('hidden');
+      document.getElementById('placeholder').classList.add('hidden');
+
+      renderBarChart(topData, total);
+      renderWordCloud(topData);
+      renderTable(topData, total);
+
+      // Reset to chart tab
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.classList.remove('tab-active');
+        b.classList.add('tab-inactive');
+        b.setAttribute('aria-selected', 'false');
+      });
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      const firstBtn = document.querySelector('.tab-btn[data-tab="chart"]');
+      if (firstBtn) { firstBtn.classList.add('tab-active'); firstBtn.classList.remove('tab-inactive'); firstBtn.setAttribute('aria-selected', 'true'); }
+      document.getElementById('tabChart').classList.remove('hidden');
+
+      try { localStorage.setItem('wordfreq_text', text); } catch(e) {}
+    }
+
+    function clearAll() {
+      document.getElementById('textInput').value = '';
+      document.getElementById('statsRow').classList.add('hidden');
+      document.getElementById('resultArea').classList.add('hidden');
+      document.getElementById('placeholder').classList.remove('hidden');
+      try { localStorage.removeItem('wordfreq_text'); } catch(e) {}
+    }
+
+    // ── Sample texts ──────────────────────────────────────────────────────
+    const SAMPLE_EN = `Artificial intelligence (AI) is intelligence demonstrated by machines, in contrast to the natural intelligence displayed by animals including humans. AI research has been defined as the field of study of intelligent agents, which refers to any system that perceives its environment and takes actions that maximize its chance of achieving its goals. Machine learning is a subfield of artificial intelligence that gives systems the ability to automatically learn and improve from experience without being explicitly programmed. Machine learning focuses on the development of computer programs that can access data and use it to learn for themselves. Deep learning is a class of machine learning algorithms that uses multiple layers to progressively extract higher-level features from raw input. In deep learning, each layer processes the input from the previous layer and extracts progressively more abstract features.`;
+
+    const SAMPLE_JA = `人工知能（じんこうちのう、英: artificial intelligence）とは、コンピュータによって構築された知能のことである。コンピュータサイエンスの分野で、知的エージェントの研究が人工知能と定義されている。これは、環境を認識して目標を達成するための行動をとるシステムのことである。機械学習とは、明示的にプログラムされることなく、経験から自動的に学習し改善する能力をシステムに与える人工知能のサブフィールドである。機械学習はデータにアクセスしてそれを自ら学習できるコンピュータプログラムの開発に焦点を当てている。自然言語処理は、コンピュータが人間の言語を理解、解釈、生成するための人工知能の一分野である。コンピュータビジョンは、デジタル画像やビデオからの高レベルの理解を達成することを目的とした人工知能の一分野である。`;
+
+    document.getElementById('sampleBtn').addEventListener('click', () => {
+      document.getElementById('textInput').value = SAMPLE_EN;
+    });
+    document.getElementById('sampleJaBtn').addEventListener('click', () => {
+      document.getElementById('textInput').value = SAMPLE_JA;
+    });
+    document.getElementById('analyzeBtn').addEventListener('click', analyze);
+    document.getElementById('clearBtn').addEventListener('click', clearAll);
+    document.getElementById('textInput').addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); analyze(); }
+    });
+
+    // ── Restore from localStorage ─────────────────────────────────────────
+    (function() {
+      try {
+        const t = localStorage.getItem('wordfreq_text');
+        if (t) { document.getElementById('textInput').value = t; analyze(); }
+      } catch(e) {}
+    })();
+  </script>
+</body>
+</html>
